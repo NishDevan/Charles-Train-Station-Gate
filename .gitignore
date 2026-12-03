@@ -1,0 +1,12 @@
+# Rahasia: JANGAN di-commit ke repo publik
+include/secrets.h
+
+# PlatformIO / editor
+.pio/
+.vscode/
+*.o
+
+cad/
+test/
+tools/
+README.md
