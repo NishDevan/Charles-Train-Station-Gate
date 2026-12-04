@@ -47,13 +47,13 @@ static const uint32_t SCAN_RESTART_MS   = 30000; // restart scan berkala (member
 static const uint16_t PRESENCE_CM       = 50;    // jarak < ini = ada orang di gate
 static const uint32_t SENSOR_PERIOD_MS  = 60;
 static const uint8_t  PRESENCE_ON_N     = 2;     // sampel berturut-turut untuk "ada"
-static const uint8_t  PRESENCE_OFF_N    = 3;     // sampel berturut-turut untuk "tidak ada"
+static const uint8_t  PRESENCE_OFF_N    = 5;    // sampel berturut-turut untuk "tidak ada"
 
 // ---------------------------------------------------------------- waktu gate (ms)
 static const uint32_t NO_DEVICE_MS      = 1000;  // orang berdiri tanpa kartu selama ini -> ditolak
 static const uint32_t DENIED_HOLD_MS    = 2000;  // lama tampilan "ditolak" (LED merah berkedip)
-static const uint32_t OPEN_TIMEOUT_MS   = 8000;  // gate terbuka tapi tak ada yang lewat -> tutup
-static const uint32_t CLOSE_DELAY_MS    = 500;  // jeda setelah orang lewat sebelum menutup
+static const uint32_t OPEN_TIMEOUT_MS   = 5000;  // gate terbuka tapi tak ada yang lewat -> tutup
+static const uint32_t CLOSE_DELAY_MS    = 50; // jeda setelah orang lewat sebelum menutup
 static const uint32_t COOLDOWN_MS       = 5000;  // kartu yang sama diabaikan selama ini setelah transaksi
 static const uint32_t TX_TIMEOUT_MS     = 7000;  // batas waktu satu transaksi BLE
 
@@ -75,3 +75,12 @@ static const int SERVO_CH        = 0;
 // Servo MG996R WAJIB dicatu 5-6 V terpisah (min. 2-3 A), GND disatukan dengan ESP32 - lihat cad/v2/README.md.
 static const int SERVO_CLOSED_US = 600;     // palang mendatar (menutup)
 static const int SERVO_OPEN_US   = 1700;    // palang tegak (sesuaikan dengan maket)
+
+// ---- Servo 360 derajat (continuous rotation), aktif dengan flag -DSERVO_360 (lihat platformio.ini).
+// Pulsa mengatur ARAH & KECEPATAN, bukan sudut: servo diputar selama waktu tertentu lalu dihentikan.
+// Tidak ada umpan balik posisi, jadi palang HARUS dalam posisi tertutup saat ESP dinyalakan.
+static const int      SERVO_STOP_US       = 0;     // 0 = tanpa pulsa (servo diam)
+static const int      SERVO_OPEN_SPIN_US  = 1700;  // arah buka  (jika terbalik, tukar dengan nilai di bawah)
+static const int      SERVO_CLOSE_SPIN_US = 1300;  // arah tutup
+static const uint32_t SERVO_OPEN_MOVE_MS  = 725;  // KALIBRASI: lama berputar sampai palang tegak
+static const uint32_t SERVO_CLOSE_MOVE_MS = 790;  // KALIBRASI: lama berputar sampai palang mendatar

@@ -6,7 +6,7 @@
 // Alur:
 //   IDLE --kartu dekat--> TRANSACTING --OK--> OPEN_WAIT_PASS/OPEN_PASSING --orang lewat--> OPEN_CLEARING
 //     ^                        |                                                               |
-//     |                     ditolak                                          timer 0.5 s + cek ulang sensor
+//     |                     ditolak                                          timer 50 ms + cek ulang sensor
 //     +-------- DENIED <-------+                                                               |
 //     +----------------------------------------------------------- gate menutup <---------------+
 #include "gate_common.h"
@@ -40,6 +40,52 @@ void servoWriteUs(int us) {
 #endif
 }
 
+#ifdef SERVO_360
+// Servo continuous: posisi hanya diperkirakan dari lama berputar.
+bool     barrierOpen = false;   // tujuan terakhir (saat boot dianggap tertutup)
+bool     servoMoving = false;
+uint32_t servoStart  = 0;
+uint32_t servoDur    = 0;
+
+void barrierSet(bool open) {
+  if (open == barrierOpen) return;   // sudah di/ menuju posisi itu: jangan diputar lagi
+  uint32_t now  = millis();
+  uint32_t full = open ? SERVO_OPEN_MOVE_MS : SERVO_CLOSE_MOVE_MS;
+  uint32_t dur  = full;
+  if (servoMoving) {                 // dibalik di tengah jalan: kembali sejauh yang sudah ditempuh
+    uint32_t oldFull = open ? SERVO_CLOSE_MOVE_MS : SERVO_OPEN_MOVE_MS;
+    uint32_t done    = now - servoStart;
+    uint32_t left    = done < servoDur ? servoDur - done : 0;
+    dur = full * (oldFull - left) / oldFull;
+  }
+  barrierOpen = open;
+  servoStart  = now;
+  servoDur    = dur;
+  servoMoving = true;
+  servoWriteUs(open ? SERVO_OPEN_SPIN_US : SERVO_CLOSE_SPIN_US);
+}
+
+void servoStep(uint32_t now) {
+  if (servoMoving && (now - servoStart) >= servoDur) {
+    servoWriteUs(SERVO_STOP_US);
+    servoMoving = false;
+  }
+}
+
+// Lama gateTask boleh menunggu event tanpa melewati saat servo harus berhenti.
+uint32_t loopWaitMs() {
+  if (!servoMoving) return 50;
+  uint32_t done = millis() - servoStart;
+  if (done >= servoDur) return 0;
+  return (servoDur - done) < 50 ? (servoDur - done) : 50;
+}
+#else
+// Servo posisi (180 derajat): cukup kirim sudut tujuan.
+void barrierSet(bool open) { servoWriteUs(open ? SERVO_OPEN_US : SERVO_CLOSED_US); }
+void servoStep(uint32_t) {}
+uint32_t loopWaitMs() { return 50; }
+#endif
+
 void hwInit() {
 #ifndef NO_LEDS
   pinMode(PIN_LED_RED, OUTPUT);
@@ -51,7 +97,11 @@ void hwInit() {
   ledcSetup(SERVO_CH, 50, 16);
   ledcAttachPin(PIN_SERVO, SERVO_CH);
 #endif
+#ifdef SERVO_360
+  servoWriteUs(SERVO_STOP_US);       // jangan berputar saat boot; palang dianggap sudah tertutup
+#else
   servoWriteUs(SERVO_CLOSED_US);
+#endif
 }
 
 void updateLeds(uint32_t now) {
@@ -105,14 +155,14 @@ void startCooldown(int idx, uint32_t now, uint32_t ms = COOLDOWN_MS) {
 // ---------------------------------------------------------------- aksi
 void openGate() {
   Serial.println("[SERVO] palang BUKA");
-  servoWriteUs(SERVO_OPEN_US);
+  barrierSet(true);
   setState(presence ? GS_OPEN_PASSING : GS_OPEN_WAIT_PASS);
 }
 
 void closeGate() {
   xTimerStop(gCloseTimer, 0);
   Serial.println("[SERVO] palang TUTUP");
-  servoWriteUs(SERVO_CLOSED_US);
+  barrierSet(false);
   uint32_t now = millis();
   startCooldown(activeIdx, now);
   activeIdx = -1;
@@ -275,6 +325,7 @@ void handle(const Event& e) {
 
 // Pemeriksaan berbasis waktu (dipanggil setiap ≤ 50 ms).
 void periodic(uint32_t now) {
+  servoStep(now);
   if (txOutstanding && (now - txStartMs) > 45000UL) txOutstanding = false;   // pengaman jika bleTxTask macet
   switch (state) {
     case GS_IDLE:
@@ -288,6 +339,11 @@ void periodic(uint32_t now) {
       break;
     case GS_DENIED:
       if ((now - stateSince) >= DENIED_HOLD_MS) setState(GS_IDLE);
+      break;
+    case GS_OPEN_CLEARING:
+      // Pengaman: event timer bisa datang <1 ms lebih awal (tick FreeRTOS vs millis) lalu diabaikan,
+      // atau hilang karena antrean penuh. Tanpa ini gate tertahan terbuka selamanya.
+      if (reached(now, closeDeadline)) onCloseTimer();
       break;
     case GS_OPEN_WAIT_PASS:
       if ((now - stateSince) >= OPEN_TIMEOUT_MS) {
@@ -328,7 +384,7 @@ void gateTask(void*) {
 
   Event e;
   for (;;) {
-    if (xQueueReceive(gGateQ, &e, pdMS_TO_TICKS(50)) == pdTRUE) handle(e);
+    if (xQueueReceive(gGateQ, &e, pdMS_TO_TICKS(loopWaitMs())) == pdTRUE) handle(e);
     uint32_t now = millis();
     periodic(now);
     updateLeds(now);
